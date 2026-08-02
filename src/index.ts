@@ -84,8 +84,9 @@ app.post('/api/tokens/issue', async (req: Request, res: Response) => {
             tokens: [token],
             remainingBalance: updatedUser.balance
         });
-    } catch(e) {
-        res.status(500).json({ success: false, message: 'DB Error' });
+    } catch(e: any) {
+        console.error("Token Issue Error:", e);
+        res.status(500).json({ success: false, message: 'DB Error: ' + e.message });
     }
 });
 
