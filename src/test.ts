@@ -18,13 +18,18 @@ function runUnitTests() {
     const bundle = issueTokenBundle(2000, bankKeys.privateKey);
     const total = bundle.reduce((sum, t) => sum + t.amount, 0);
     assert.strictEqual(total, 2000, 'Issued bundle must sum to requested amount');
-    assert.ok(bundle.length > 1, 'Bundle must split into multiple usable denominations');
+    assert.ok(bundle.includes(bundle.find(t => t.amount === 1)!), 'Bundle must include ₹1 change note');
     assert.deepStrictEqual(
         splitIntoDenominations(350),
-        [200, 100, 50],
-        'Small amount denomination split check'
+        [50, 20, 10, 10, 5, 2, 2, 1, 200, 50],
+        'Small amount denomination split with ₹1..₹100 change kit'
     );
-    console.log(`[PASS] Issued ₹2000 as ${bundle.length} signed P-256 tokens.`);
+    assert.strictEqual(
+        splitIntoDenominations(500).reduce((a, b) => a + b, 0),
+        500,
+        '₹500 bundle sum check'
+    );
+    console.log(`[PASS] Issued ₹2000 as ${bundle.length} signed P-256 tokens (down to ₹1).`);
 
     // 2. Signature verification & tamper rejection
     const sampleToken = bundle[0];

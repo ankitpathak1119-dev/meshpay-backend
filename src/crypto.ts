@@ -80,27 +80,30 @@ export function issueToken(amount: number, privateKey: string): Token {
 }
 
 /**
- * Split a withdrawal amount into practical offline denominations so customers
- * can pay smaller merchant bills without wasting an entire ₹2000 note.
+ * Split a withdrawal amount into practical offline denominations down to ₹1
+ * so customers can pay any exact bill amount (₹1+) with minimal tokens.
  */
 export function splitIntoDenominations(totalAmount: number): number[] {
     if (!Number.isInteger(totalAmount) || totalAmount <= 0) {
         return [];
     }
 
-    // Reserve up to ₹500 for smaller change notes when withdrawing larger amounts
     const denominations: number[] = [];
     let remaining = totalAmount;
 
-    if (remaining >= 1000) {
-        const changeTarget = Math.min(500, remaining);
-        const changeNotes = [200, 100, 100, 50, 50];
-        for (const note of changeNotes) {
-            if (remaining >= note && denominations.reduce((a, b) => a + b, 0) + note <= changeTarget) {
-                denominations.push(note);
-                remaining -= note;
-            }
-        }
+    // Reserve a compact exact-change kit so any ₹1..₹500 (or ₹1..₹100) bill is payable
+    const changeKit =
+        remaining >= 500
+            ? [200, 100, 100, 50, 20, 10, 10, 5, 2, 2, 1] // sums to 500
+            : remaining >= 100
+                ? [50, 20, 10, 10, 5, 2, 2, 1] // sums to 100
+                : remaining >= 10
+                    ? [5, 2, 2, 1] // sums to 10
+                    : [];
+
+    for (const note of changeKit) {
+        denominations.push(note);
+        remaining -= note;
     }
 
     const standardNotes = [500, 200, 100, 50, 20, 10, 5, 2, 1];
