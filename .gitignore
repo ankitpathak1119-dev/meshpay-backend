@@ -2,3 +2,4 @@ node_modules
 dist
 dev.db
 .env
+.dev-bank-keys.json

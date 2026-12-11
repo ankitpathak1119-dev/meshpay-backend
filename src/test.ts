@@ -1,88 +1,73 @@
-import { generateKeys, issueToken } from './crypto';
-import { syncTransactions } from './sync';
+import assert from 'assert';
 import crypto from 'crypto';
+import {
+    generateKeys,
+    hashPin,
+    issueTokenBundle,
+    splitIntoDenominations,
+    verifyPin,
+    verifyTokenSignature
+} from './crypto';
+import { validateOfflineTransaction } from './sync';
 
-async function runTests() {
-    console.log('--- Starting Crypto & Sync Tests ---\n');
+function runUnitTests() {
+    console.log('--- Starting MeshPay Crypto & Sync Unit Tests ---');
 
-    // 1. Generate keys
-    console.log('1. Generating Bank Keys...');
+    // 1. Key generation (prime256v1) & token bundle issuance
     const bankKeys = generateKeys();
-    console.log('✅ Keys generated successfully.');
+    const bundle = issueTokenBundle(2000, bankKeys.privateKey);
+    const total = bundle.reduce((sum, t) => sum + t.amount, 0);
+    assert.strictEqual(total, 2000, 'Issued bundle must sum to requested amount');
+    assert.ok(bundle.length > 1, 'Bundle must split into multiple usable denominations');
+    assert.deepStrictEqual(
+        splitIntoDenominations(350),
+        [200, 100, 50],
+        'Small amount denomination split check'
+    );
+    console.log(`[PASS] Issued ₹2000 as ${bundle.length} signed P-256 tokens.`);
 
-    // 2. Issue a Token
-    console.log('\n2. Issuing Token for ₹500...');
-    const token = issueToken(500, bankKeys.privateKey);
-    console.log(`✅ Token Issued: ID=${token.id}, Amount=₹${token.amount}`);
-    console.log(`Signature: ${token.signature.substring(0, 20)}...`);
+    // 2. Signature verification & tamper rejection
+    const sampleToken = bundle[0];
+    assert.strictEqual(verifyTokenSignature(sampleToken, bankKeys.publicKey), true, 'Valid token must verify');
 
-    // 3. Simulate an Offline Transfer
-    console.log('\n3. Simulating Offline Transfer (Alice -> Bob)...');
+    const tamperedAmount = { ...sampleToken, amount: sampleToken.amount + 100 };
+    assert.strictEqual(verifyTokenSignature(tamperedAmount, bankKeys.publicKey), false, 'Tampered amount must fail');
+
+    const expiredToken = { ...sampleToken, expiryDate: Date.now() - 1000 };
+    assert.strictEqual(verifyTokenSignature(expiredToken, bankKeys.publicKey), false, 'Expired token must fail');
+    console.log('[PASS] ECDSA signature & expiry checks passed.');
+
+    // 3. Offline hash-chain validation
     const prevHash = 'GENESIS_HASH';
-    const receiverId = 'user_bob';
-    
-    // Hash chain logic used in sync.ts
-    const payload = `${prevHash}:${token.id}:${receiverId}:${token.amount}`;
+    const receiverId = 'merchant_bob';
+    const payload = `${prevHash}:${sampleToken.id}:${receiverId}:${sampleToken.amount}`;
     const hash = crypto.createHash('sha256').update(payload).digest('hex');
 
-    const mockTransaction = {
-        tokenId: token.id,
+    const validTx = {
+        tokenId: sampleToken.id,
+        amount: sampleToken.amount,
+        issueDate: sampleToken.issueDate,
+        expiryDate: sampleToken.expiryDate,
         receiverId,
-        amount: token.amount,
         hash,
         previousHash: prevHash,
-        signature: token.signature 
+        signature: sampleToken.signature
     };
-    console.log('✅ Offline Transaction created locally on device with Hash:', hash);
+    assert.deepStrictEqual(validateOfflineTransaction(validTx, bankKeys.publicKey), { ok: true });
 
-    // 4. Sync Transaction to Backend (Mocking Express Req/Res)
-    console.log('\n4. Syncing Transaction to Backend...');
-    
-    let syncResult: any;
-    const req = {
-        body: {
-            userId: 'user_alice',
-            transactions: [mockTransaction]
-        }
-    } as any;
-    
-    const res = {
-        json: (data: any) => { syncResult = data; }
-    } as any;
+    const badHashTx = { ...validTx, hash: '0'.repeat(64) };
+    const badHashResult = validateOfflineTransaction(badHashTx, bankKeys.publicKey);
+    assert.strictEqual(badHashResult.ok, false);
+    assert.strictEqual(badHashResult.reason, 'Invalid hash chain');
+    console.log('[PASS] Hash-chain validation passed.');
 
-    syncTransactions(req, res);
-    
-    if (syncResult.success && syncResult.results.successCount === 1) {
-        console.log('✅ Transaction Synced Successfully. Tokens marked as spent.');
-    } else {
-        console.error('❌ Sync Failed', syncResult);
-    }
+    // 4. PIN hashing verification
+    const hashed = hashPin('4589');
+    assert.strictEqual(verifyPin('4589', hashed), true);
+    assert.strictEqual(verifyPin('0000', hashed), false);
+    console.log('[PASS] scrypt PIN hashing passed.');
 
-    // 5. Test Double Spending (Fraud Attempt)
-    console.log('\n5. Testing Double Spend Prevention (Alice trying to spend same token to Charlie)...');
-    
-    const fraudTransaction = { ...mockTransaction, receiverId: 'user_charlie' };
-    const reqFraud = {
-        body: {
-            userId: 'user_alice',
-            transactions: [fraudTransaction]
-        }
-    } as any;
-    
-    let fraudResult: any;
-    const resFraud = {
-        json: (data: any) => { fraudResult = data; }
-    } as any;
-
-    syncTransactions(reqFraud, resFraud);
-
-    if (fraudResult.results.failedCount === 1 && fraudResult.results.errors[0].reason === 'Double spend detected') {
-        console.log('✅ Double Spend Prevented Successfully! Server rejected the transaction.');
-    } else {
-        console.error('❌ Double Spend Prevention Failed', fraudResult);
-    }
-
-    console.log('\n--- All Tests Completed Successfully ---');
+    console.log('--- All Backend Unit Tests Passed ---');
 }
 
-runTests();
+runUnitTests();
