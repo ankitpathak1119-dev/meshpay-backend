@@ -51,6 +51,9 @@ app.get('/api/profile', requireAuth, async (req: AuthRequest, res: Response) => 
             userId: user.id,
             mobileNumber: user.mobileNumber,
             balance: user.balance,
+            merchantBalance: user.merchantBalance,
+            shopName: user.shopName,
+            shopTagline: user.shopTagline,
             upiVpa: user.upiVpa,
             isFrozen: user.isFrozen,
             ledgerEntries,
@@ -208,6 +211,46 @@ app.post('/api/tokens/issue', requireAuth, async (req: AuthRequest, res: Respons
     }
 });
 
+// Save Merchant storefront customization (Shop Name, Tagline, UPI VPA)
+app.post('/api/merchant/profile', requireAuth, async (req: AuthRequest, res: Response) => {
+    const { shopName, shopTagline, upiVpa } = req.body as {
+        shopName?: string;
+        shopTagline?: string;
+        upiVpa?: string;
+    };
+
+    const cleanShopName = typeof shopName === 'string' ? shopName.trim().slice(0, 40) : '';
+    const cleanTagline = typeof shopTagline === 'string' ? shopTagline.trim().slice(0, 50) : '';
+    const cleanVpa = typeof upiVpa === 'string' ? upiVpa.trim() : '';
+
+    if (cleanShopName.length < 2) {
+        return res.status(400).json({ success: false, message: 'Shop name (min 2 characters) required' });
+    }
+    if (cleanVpa.length > 0 && !isValidUpiVpa(cleanVpa)) {
+        return res.status(400).json({ success: false, message: 'Valid UPI ID required (e.g. shop@ybl)' });
+    }
+
+    try {
+        const updated = await prisma.user.update({
+            where: { id: req.userId! },
+            data: {
+                shopName: cleanShopName,
+                shopTagline: cleanTagline || null,
+                ...(cleanVpa.length > 0 ? { upiVpa: cleanVpa } : {})
+            }
+        });
+        return res.json({
+            success: true,
+            shopName: updated.shopName,
+            shopTagline: updated.shopTagline,
+            upiVpa: updated.upiVpa
+        });
+    } catch (e: any) {
+        console.error('Merchant Profile Error:', e);
+        return res.status(500).json({ success: false, message: 'Failed to save merchant profile' });
+    }
+});
+
 // Save Merchant's UPI VPA for settlement payouts
 app.post('/api/payouts/upi-vpa', requireAuth, async (req: AuthRequest, res: Response) => {
     const { upiVpa } = req.body as { upiVpa?: string };
@@ -267,7 +310,7 @@ app.post('/api/payouts/upi-withdraw', requireAuth, async (req: AuthRequest, res:
                 success: false,
                 message: result.reason || 'Withdrawal failed',
                 payout: result.payout,
-                remainingBalance: result.remainingBalance
+                remainingMerchantBalance: result.remainingBalance
             });
         }
 
@@ -275,7 +318,7 @@ app.post('/api/payouts/upi-withdraw', requireAuth, async (req: AuthRequest, res:
             success: true,
             message: `Transferred ₹${amount} to ${targetVpa}`,
             payout: result.payout,
-            remainingBalance: result.remainingBalance
+            remainingMerchantBalance: result.remainingBalance
         });
     } catch (e: any) {
         console.error('UPI Withdraw Error:', e);

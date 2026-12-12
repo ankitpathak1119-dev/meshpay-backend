@@ -72,6 +72,9 @@ export async function loginHandler(req: Request, res: Response) {
             userId: user.id,
             mobileNumber: user.mobileNumber,
             balance: user.balance,
+            merchantBalance: user.merchantBalance,
+            shopName: user.shopName,
+            shopTagline: user.shopTagline,
             upiVpa: user.upiVpa,
             isFrozen: user.isFrozen,
             accounts: [{ bank: user.linkedBank, accNo: user.upiVpa || 'UPI Linked' }]

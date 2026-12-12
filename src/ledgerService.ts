@@ -135,7 +135,7 @@ export async function settleOfflineToken(params: {
 
         const updatedReceiver = await tx.user.update({
             where: { id: receiverId },
-            data: { balance: { increment: amount } }
+            data: { merchantBalance: { increment: amount } }
         });
 
         await tx.ledgerEntry.create({
@@ -143,7 +143,7 @@ export async function settleOfflineToken(params: {
                 userId: receiverId,
                 type: 'OFFLINE_SETTLE',
                 amount,
-                balanceAfter: updatedReceiver.balance,
+                balanceAfter: updatedReceiver.merchantBalance,
                 referenceId: `settle_${tokenId}`
             }
         });
@@ -176,7 +176,7 @@ export async function withdrawToUpi(
         const existingPayout = await tx.payoutOrder.findUnique({ where: { idempotencyKey } });
         if (existingPayout) {
             const user = await tx.user.findUnique({ where: { id: userId } });
-            return { idempotent: true, payout: existingPayout, balance: user?.balance ?? 0 };
+            return { idempotent: true, payout: existingPayout, balance: user?.merchantBalance ?? 0 };
         }
 
         const user = await tx.user.findUnique({ where: { id: userId } });
@@ -184,15 +184,15 @@ export async function withdrawToUpi(
         if (user.isFrozen) return { error: 'Account frozen due to security hold' };
 
         const updated = await tx.user.updateMany({
-            where: { id: userId, isFrozen: false, balance: { gte: amount } },
-            data: { balance: { decrement: amount } }
+            where: { id: userId, isFrozen: false, merchantBalance: { gte: amount } },
+            data: { merchantBalance: { decrement: amount } }
         });
         if (updated.count === 0) {
-            return { error: 'Insufficient settled balance' };
+            return { error: 'Insufficient merchant settled balance' };
         }
 
         const refreshed = await tx.user.findUnique({ where: { id: userId } });
-        const balanceAfter = refreshed?.balance ?? (user.balance - amount);
+        const balanceAfter = refreshed?.merchantBalance ?? (user.merchantBalance - amount);
 
         const payout = await tx.payoutOrder.create({
             data: {
@@ -235,11 +235,11 @@ export async function withdrawToUpi(
         return { ok: true, payout: finalized, remainingBalance: debitResult.balance };
     }
 
-    // 3. Auto-reverse failed payout back into User balance
+    // 3. Auto-reverse failed payout back into Merchant balance
     const reversed = await prisma.$transaction(async (tx) => {
         const refundedUser = await tx.user.update({
             where: { id: userId },
-            data: { balance: { increment: amount } }
+            data: { merchantBalance: { increment: amount } }
         });
 
         const updatedPayout = await tx.payoutOrder.update({
@@ -255,12 +255,12 @@ export async function withdrawToUpi(
                 userId,
                 type: 'PAYOUT_REVERSAL',
                 amount,
-                balanceAfter: refundedUser.balance,
+                balanceAfter: refundedUser.merchantBalance,
                 referenceId: `reversal_${idempotencyKey}`
             }
         });
 
-        return { updatedPayout, balance: refundedUser.balance };
+        return { updatedPayout, balance: refundedUser.merchantBalance };
     });
 
     return {

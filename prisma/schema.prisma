@@ -12,7 +12,10 @@ model User {
   mobileNumber           String         @unique
   upiPinHash             String
   balance                Int            @default(0)
+  merchantBalance        Int            @default(0)
   linkedBank             String
+  shopName               String?
+  shopTagline            String?
   upiVpa                 String?
   isFrozen               Boolean        @default(false)
   transactionsAsSender   Transaction[]  @relation("Sender")
