@@ -8,13 +8,18 @@ datasource db {
 }
 
 model User {
-  id             String        @id @default(uuid())
-  mobileNumber   String        @unique
-  upiPinHash     String
-  balance        Int           @default(10000)
-  linkedBank     String
-  transactionsAsSender Transaction[] @relation("Sender")
-  transactionsAsReceiver Transaction[] @relation("Receiver")
+  id                     String         @id @default(uuid())
+  mobileNumber           String         @unique
+  upiPinHash             String
+  balance                Int            @default(0)
+  linkedBank             String
+  upiVpa                 String?
+  isFrozen               Boolean        @default(false)
+  transactionsAsSender   Transaction[]  @relation("Sender")
+  transactionsAsReceiver Transaction[]  @relation("Receiver")
+  fundingOrders          FundingOrder[]
+  payoutOrders           PayoutOrder[]
+  ledgerEntries          LedgerEntry[]
 }
 
 model Transaction {
@@ -27,7 +32,46 @@ model Transaction {
   previousHash String
   signature    String
   timestamp    DateTime @default(now())
-  
-  sender       User     @relation("Sender", fields: [senderId], references: [id])
-  receiver     User     @relation("Receiver", fields: [receiverId], references: [id])
+
+  sender   User @relation("Sender", fields: [senderId], references: [id])
+  receiver User @relation("Receiver", fields: [receiverId], references: [id])
+}
+
+model FundingOrder {
+  id                String   @id @default(uuid())
+  userId            String
+  amount            Int
+  upiUri            String
+  providerOrderId   String   @unique
+  providerPaymentId String?
+  status            String   @default("CREATED") // CREATED, CAPTURED, FAILED
+  createdAt         DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model PayoutOrder {
+  id             String   @id @default(uuid())
+  userId         String
+  upiVpa         String
+  amount         Int
+  idempotencyKey String   @unique
+  utr            String?
+  status         String   @default("PROCESSING") // PROCESSING, PROCESSED, REVERSED
+  failureReason  String?
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model LedgerEntry {
+  id           String   @id @default(uuid())
+  userId       String
+  type         String   // UPI_DEPOSIT, OFFLINE_LOCK, OFFLINE_SETTLE, UPI_PAYOUT, PAYOUT_REVERSAL
+  amount       Int      // Signed delta (+ credit, - debit)
+  balanceAfter Int
+  referenceId  String   @unique
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
 }

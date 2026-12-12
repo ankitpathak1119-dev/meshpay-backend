@@ -1,7 +1,8 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import crypto from 'crypto';
-import { prisma } from './index';
+import { AuthRequest } from './auth';
 import { verifyTokenSignature } from './crypto';
+import { settleOfflineToken } from './ledgerService';
 
 export interface SyncTransactionInput {
     tokenId: string;
@@ -33,7 +34,6 @@ export function validateOfflineTransaction(
         return { ok: false, reason: 'Invalid token amount' };
     }
 
-    // 1. Verify Bank ECDSA signature and token expiry
     const isSigValid = verifyTokenSignature(
         {
             id: tx.tokenId,
@@ -49,7 +49,6 @@ export function validateOfflineTransaction(
         return { ok: false, reason: 'Invalid or expired bank signature' };
     }
 
-    // 2. Verify SHA-256 hash chain link
     const payload = `${tx.previousHash}:${tx.tokenId}:${tx.receiverId}:${tx.amount}`;
     const computedHash = crypto.createHash('sha256').update(payload).digest('hex');
     if (computedHash !== tx.hash) {
@@ -59,15 +58,15 @@ export function validateOfflineTransaction(
     return { ok: true };
 }
 
-/** Endpoint to validate and settle offline transactions onto the global ledger. */
-export const syncTransactions = async (req: Request, res: Response, bankPublicKey: string) => {
-    const { userId, transactions } = req.body as {
-        userId?: string;
+/** Endpoint to validate and settle offline transactions onto the escrow ledger. */
+export const syncTransactions = async (req: AuthRequest, res: Response, bankPublicKey: string) => {
+    const authUserId = req.userId;
+    const { transactions } = req.body as {
         transactions?: SyncTransactionInput[];
     };
 
-    if (!userId || !Array.isArray(transactions)) {
-        return res.status(400).json({ success: false, message: 'userId and transactions array required' });
+    if (!authUserId || !Array.isArray(transactions)) {
+        return res.status(400).json({ success: false, message: 'Authenticated user and transactions array required' });
     }
 
     let successCount = 0;
@@ -84,46 +83,28 @@ export const syncTransactions = async (req: Request, res: Response, bankPublicKe
                 continue;
             }
 
-            const senderId = tx.senderId || userId;
-
-            // 3. Check Double Spend in global ledger
-            const existingTx = await prisma.transaction.findUnique({ where: { tokenId: tx.tokenId } });
-            if (existingTx) {
+            if (tx.receiverId !== authUserId) {
                 failedCount++;
-                errors.push({ tokenId: tx.tokenId, reason: 'Double spend detected' });
+                errors.push({ tokenId: tx.tokenId, reason: 'Receiver ID mismatch with authenticated merchant' });
                 continue;
             }
 
-            // 4. Verify sender and receiver exist before settlement
-            const [senderUser, receiverUser] = await Promise.all([
-                prisma.user.findUnique({ where: { id: senderId } }),
-                prisma.user.findUnique({ where: { id: tx.receiverId } })
-            ]);
+            const senderId = tx.senderId || authUserId;
+            const settled = await settleOfflineToken({
+                tokenId: tx.tokenId,
+                amount: tx.amount,
+                senderId,
+                receiverId: tx.receiverId,
+                hash: tx.hash,
+                previousHash: tx.previousHash,
+                signature: tx.signature
+            });
 
-            if (!senderUser || !receiverUser) {
+            if (!settled.ok) {
                 failedCount++;
-                errors.push({ tokenId: tx.tokenId, reason: 'Sender or receiver account not registered' });
+                errors.push({ tokenId: tx.tokenId, reason: settled.reason || 'Settlement rejected' });
                 continue;
             }
-
-            // 5. Atomically record spent token and credit receiver
-            await prisma.$transaction([
-                prisma.transaction.create({
-                    data: {
-                        tokenId: tx.tokenId,
-                        amount: tx.amount,
-                        senderId,
-                        receiverId: tx.receiverId,
-                        hash: tx.hash,
-                        previousHash: tx.previousHash,
-                        signature: tx.signature
-                    }
-                }),
-                prisma.user.update({
-                    where: { id: tx.receiverId },
-                    data: { balance: { increment: tx.amount } }
-                })
-            ]);
 
             successCount++;
             syncedTokenIds.push(tx.tokenId);
@@ -134,7 +115,7 @@ export const syncTransactions = async (req: Request, res: Response, bankPublicKe
         }
     }
 
-    res.json({
+    return res.json({
         success: true,
         message: 'Sync complete',
         results: {
